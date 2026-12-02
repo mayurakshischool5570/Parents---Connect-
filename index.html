@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="app-version" content="2.4.0" />
+  <meta name="app-version" content="2.6.0" />
   <meta name="theme-color" content="#0f294a" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -16,6 +16,8 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <style>
     :root {
       --navy: #0f294a;
@@ -44,7 +46,8 @@
     .uppercase-input { text-transform: uppercase; }
     .tab-scroll::-webkit-scrollbar { height: 4px; }
     .tab-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
-    .fade-in { animation: fadeIn 0.2s ease-out; }
+    .fade-in { animation: none; }
+    .toast-anim { animation: fadeIn 0.18s ease-out; }
     @keyframes fadeIn {
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
@@ -132,7 +135,7 @@
       // =========================================================================
       // 1. CONFIGURATION & DEFAULT SCHEMA
       // =========================================================================
-      const APP_VERSION = '2.4.0';
+      const APP_VERSION = '2.6.0';
       const DB_NAME = 'MayurakshiHomeworkDB';
       const DB_VERSION = 2;
       const DB_STORE = 'stateStore';
@@ -204,6 +207,17 @@
         { id: 'CLS9', name: 'CLASS 9', subjects: ['ENGLISH', 'HINDI', 'MATHS', 'SCIENCE', 'SOCIAL SCIENCE', 'SANSKRIT'] },
         { id: 'CLS10', name: 'CLASS 10', subjects: ['ENGLISH', 'HINDI', 'MATHS', 'SCIENCE', 'SOCIAL SCIENCE', 'SANSKRIT'] }
       ];
+
+      function getTeacherSubjectsForClass(teacher, classId) {
+        if (!teacher) return [];
+        if (teacher.role !== 'subject_teacher') {
+          const cls = getClassById(classId);
+          return cls ? [...cls.subjects] : [];
+        }
+        const map = teacher.teachingAssignments && typeof teacher.teachingAssignments === 'object' ? teacher.teachingAssignments : null;
+        if (map && Array.isArray(map[classId])) return map[classId];
+        return Array.isArray(teacher.subjects) ? teacher.subjects : [];
+      }
 
       function buildDefaultTeachers() {
         const codes = {
@@ -762,8 +776,10 @@
               });
               persistState();
               ui.syncStatus = 'synced';
-              render();
-              if (!silent) showToast('Per-Record Smart Merge Sync successful!', 'success');
+              if (!silent) {
+                render();
+                showToast('Per-Record Smart Merge Sync successful!', 'success');
+              }
             } else {
               await syncWithFirebase('push', silent);
             }
@@ -834,7 +850,7 @@
           warning: 'bg-amber-600 text-white border-amber-700'
         };
         const toast = document.createElement('div');
-        toast.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center justify-between gap-3 fade-in ${colors[type] || colors.info}`;
+        toast.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center justify-between gap-3 toast-anim ${colors[type] || colors.info}`;
         toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
         container.appendChild(toast);
         setTimeout(() => {
@@ -1305,6 +1321,56 @@
           activeRecognition = null;
           ui.voiceListening = false;
           showToast('Voice typing start nahi ho saki.', 'error');
+        }
+      }
+
+      // --- HINDI <-> ENGLISH AUTO-TRANSLATION ENGINE (MyMemory Public API + Offline School Dictionary) ---
+      async function translateTextAuto(text, pair = 'hi|en') {
+        const clean = String(text || '').trim();
+        if (!clean) throw new Error('Pehle kuch text likhein ya bolein.');
+        try {
+          const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean.slice(0, 480))}&langpair=${encodeURIComponent(pair)}`;
+          const res = await fetch(url);
+          if (res.ok) {
+            const data = await res.json();
+            const out = data && data.responseData && data.responseData.translatedText ? String(data.responseData.translatedText).trim() : '';
+            if (out && out.toLowerCase() !== clean.toLowerCase()) return out;
+          }
+        } catch (e) { /* offline fallback below */ }
+        // Lightweight offline fallback for common school homework phrases
+        let fallback = clean;
+        const hiToEn = [
+          [/पाठ/g, 'Chapter'], [/अध्याय/g, 'Chapter'], [/प्रश्न\s*उत्तर/g, 'Question-Answers'],
+          [/याद\s*करें|याद\s*करना|याद\s*करके\s*आएं/g, 'Learn and revise'],
+          [/कॉपी\s*में\s*लिखें|नोटबुक\s*में\s*लिखें/g, 'Write in notebook'],
+          [/पृष्ठ\s*संख्या|पेज\s*नंबर/g, 'Page No.'], [/अभ्यास/g, 'Exercise'],
+          [/कल\s*टेस्ट\s*होगा/g, 'Class test tomorrow'], [/गृहकार्य/g, 'Homework']
+        ];
+        if (pair === 'hi|en') hiToEn.forEach(([re, rep]) => { fallback = fallback.replace(re, rep); });
+        return fallback;
+      }
+
+      async function runAutoTranslateOnField(srcId, targetId, pair, appendMode = false) {
+        const srcEl = document.getElementById(srcId);
+        const dstEl = document.getElementById(targetId);
+        if (!srcEl || !dstEl) return;
+        const input = srcEl.value.trim();
+        if (!input) {
+          showToast('Translate karne ke liye pehle text likhein ya bolkar daalein.', 'warning');
+          return;
+        }
+        showToast(pair === 'hi|en' ? '🌐 Hindi → English translate ho raha hai...' : '🌐 English → Hindi translate ho raha hai...', 'info');
+        try {
+          const translated = await translateTextAuto(input, pair);
+          if (appendMode && srcId === targetId) {
+            dstEl.value = `${input}\n(English: ${translated})`;
+          } else {
+            dstEl.value = translated;
+          }
+          dstEl.dispatchEvent(new Event('input', { bubbles: true }));
+          showToast('Translation complete!', 'success');
+        } catch (err) {
+          showToast(err.message || 'Translation fail hua (internet check karein).', 'error');
         }
       }
 
@@ -2234,8 +2300,327 @@
         showToast('Result-App format Sample CSV download ho gaya!', 'info');
       }
 
+      // --- ADVANCED SMART STUDENT SCANNER (Excel / CSV / PDF / Photo OCR) ---
+      function parseStudentsFromRawText(rawText, defaultClassId) {
+        const lines = String(rawText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const extracted = [];
+        const phoneRegex = /(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5})/;
+        const dobRegex = /\b(\d{1,2}[\/\-.]\d{1,2}[\/\-.](?:19|20)\d{2}|(?:19|20)\d{2}[\/\-.]\d{1,2}[\/\-.]\d{1,2})\b/;
+        const catRegex = /\b(GEN|GENERAL|OBC|SC|ST|MBC|EWS)\b/i;
+        const genderRegex = /\b(MALE|FEMALE|BOY|GIRL)\b/i;
+        const srRegex = /(?:SR\.?\s*(?:NO\.?)?\s*[:\-#]?\s*)([A-Z0-9\/-]{2,12})/i;
+        const nicRegex = /(?:NIC\s*(?:CODE)?\s*[:\-#]?\s*)([A-Z0-9]{4,16})/i;
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          const pMatch = line.match(phoneRegex);
+          if (!pMatch) continue;
+          const phone = cleanPhone(pMatch[1]);
+          if (phone.length !== 10) continue;
+
+          // Combine previous line if current line only has phone or very little text
+          let working = line;
+          const beforePhone = line.slice(0, pMatch.index).trim();
+          if (beforePhone.length < 4 && i > 0 && !lines[i - 1].match(phoneRegex)) {
+            working = `${lines[i - 1]} ${line}`;
+          }
+
+          const dobM = working.match(dobRegex);
+          const catM = working.match(catRegex);
+          const genM = working.match(genderRegex);
+          const srM = working.match(srRegex);
+          const nicM = working.match(nicRegex);
+
+          // Strip phone, dob, labels to isolate names
+          let cleaned = working
+            .replace(phoneRegex, ' ')
+            .replace(dobRegex, ' ')
+            .replace(srRegex, ' ')
+            .replace(nicRegex, ' ')
+            .replace(catRegex, ' ')
+            .replace(genderRegex, ' ')
+            .replace(/[|•_,;]+/g, ' | ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+          // Optional leading Roll No.
+          let rollNo = '';
+          const leadNum = cleaned.match(/^(\d{1,3})[.\)\s]+(.+)$/);
+          if (leadNum) {
+            rollNo = leadNum[1];
+            cleaned = leadNum[2].trim();
+          }
+
+          // Split Student Name & Father Name via S/O, D/O, C/O, F:, or pipe/double-space
+          let stuName = '';
+          let fatherName = '';
+          const relSplit = cleaned.split(/\b(?:S\/O|D\/O|C\/O|FATHER|F\s*:|W\/O)\b/i);
+          if (relSplit.length >= 2) {
+            stuName = cleanUpper(relSplit[0].replace(/[^a-zA-Z\s]/g, ' '));
+            fatherName = cleanUpper(relSplit[1].replace(/[^a-zA-Z\s]/g, ' '));
+          } else {
+            const parts = cleaned.split('|').map(x => cleanUpper(x.replace(/[^a-zA-Z\s]/g, ' '))).filter(x => x.length >= 2);
+            if (parts.length >= 2) {
+              stuName = parts[0];
+              fatherName = parts[1];
+            } else {
+              const words = cleanUpper(cleaned.replace(/[^a-zA-Z\s]/g, ' ')).split(/\s+/).filter(Boolean);
+              if (words.length >= 4) {
+                stuName = words.slice(0, 2).join(' ');
+                fatherName = words.slice(2, 4).join(' ');
+              } else {
+                stuName = words.join(' ');
+              }
+            }
+          }
+
+          if (!stuName) stuName = `STUDENT ${extracted.length + 1}`;
+          let dob = '';
+          if (dobM) {
+            const dParts = dobM[1].split(/[\/\-.]/);
+            if (dParts.length === 3) {
+              dob = dParts[0].length === 4
+                ? `${dParts[0]}-${dParts[1].padStart(2, '0')}-${dParts[2].padStart(2, '0')}`
+                : `${dParts[2]}-${dParts[1].padStart(2, '0')}-${dParts[0].padStart(2, '0')}`;
+            }
+          }
+
+          extracted.push({
+            classId: defaultClassId || ui.selectedClassId,
+            rollNo,
+            srNo: srM ? cleanUpper(srM[1]) : '',
+            nicCode: nicM ? cleanUpper(nicM[1]) : '',
+            name: stuName,
+            fatherName,
+            motherName: '',
+            dob,
+            gender: genM ? (genM[1].toUpperCase().startsWith('F') || genM[1].toUpperCase() === 'GIRL' ? 'FEMALE' : 'MALE') : 'MALE',
+            category: catM ? (catM[1].toUpperCase() === 'GENERAL' ? 'GEN' : catM[1].toUpperCase()) : 'GEN',
+            address: '',
+            phone
+          });
+        }
+        return extracted;
+      }
+
+      function openSmartScanReviewModal(records, rawText, fixedClassId, sourceLabel) {
+        const defaultCid = fixedClassId || ui.selectedClassId;
+        openModal({
+          title: `Smart Scan Review — ${sourceLabel} (${records.length} Found)`,
+          bodyHtml: `
+            <div class="space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs">
+                <span class="font-bold text-sky-950">Verify & Edit before saving:</span>
+                ${!fixedClassId ? `
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-slate-600 font-semibold">Apply Class to All:</span>
+                    <select id="scanBulkClsSel" class="px-2 py-1 rounded-lg border border-sky-300 bg-white text-xs font-bold">
+                      ${state.classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === defaultCid ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+                    </select>
+                  </div>
+                ` : `<span class="px-2 py-0.5 rounded bg-[#0f294a] text-white font-bold">${escapeHtml(getClassById(fixedClassId).name)}</span>`}
+              </div>
+
+              ${records.length === 0 ? `
+                <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                  Auto-scan mein koi valid 10-digit mobile number wali student row nahi mili. Neeche Raw Scanned Text check karein ya photo clear lighting mein khinchkar dobara scan karein.
+                </div>
+              ` : `
+                <div class="space-y-2 max-h-72 overflow-y-auto pr-1" id="scanRowsContainer">
+                  ${records.map((r, idx) => `
+                    <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 scan-row-item" data-idx="${idx}">
+                      <div class="flex items-center justify-between gap-2">
+                        <label class="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                          <input type="checkbox" class="scan-row-chk rounded" checked />
+                          <span>Row #${idx + 1}</span>
+                        </label>
+                        ${!fixedClassId ? `
+                          <select class="scan-row-cls px-2 py-0.5 rounded border border-slate-300 text-[11px] font-bold bg-white">
+                            ${state.classes.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === r.classId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+                          </select>
+                        ` : ''}
+                      </div>
+                      <div class="grid grid-cols-2 gap-1.5">
+                        <input type="text" class="scan-row-name uppercase-input px-2 py-1 rounded-lg border border-slate-300 text-xs font-bold" value="${escapeHtml(r.name)}" placeholder="STUDENT NAME" />
+                        <input type="text" class="scan-row-father uppercase-input px-2 py-1 rounded-lg border border-slate-300 text-xs" value="${escapeHtml(r.fatherName)}" placeholder="FATHER NAME" />
+                      </div>
+                      <div class="grid grid-cols-3 gap-1.5">
+                        <input type="tel" class="scan-row-phone px-2 py-1 rounded-lg border border-slate-300 text-xs font-bold" value="${escapeHtml(r.phone)}" placeholder="10-Digit Mobile" />
+                        <input type="text" class="scan-row-sr uppercase-input px-2 py-1 rounded-lg border border-slate-300 text-xs" value="${escapeHtml(r.srNo)}" placeholder="SR No." />
+                        <input type="text" class="scan-row-roll uppercase-input px-2 py-1 rounded-lg border border-slate-300 text-xs" value="${escapeHtml(r.rollNo)}" placeholder="Roll No." />
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+
+              ${rawText ? `
+                <details class="text-xs">
+                  <summary class="cursor-pointer font-bold text-slate-600 hover:text-slate-900">View Raw Scanned Text</summary>
+                  <pre class="mt-1.5 p-2.5 rounded-xl bg-slate-100 border border-slate-200 whitespace-pre-wrap max-h-36 overflow-y-auto text-[11px] font-mono">${escapeHtml(rawText)}</pre>
+                </details>
+              ` : ''}
+            </div>
+          `,
+          footerHtml: `
+            <button id="scanCancelBtn" type="button" class="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold">Cancel</button>
+            ${records.length ? `<button id="scanSaveAllBtn" type="button" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">✅ Save Selected Students</button>` : ''}
+          `
+        });
+
+        document.getElementById('scanCancelBtn').addEventListener('click', closeModal);
+        const bulkSel = document.getElementById('scanBulkClsSel');
+        if (bulkSel) {
+          bulkSel.addEventListener('change', (e) => {
+            document.querySelectorAll('.scan-row-cls').forEach(sel => { sel.value = e.target.value; });
+          });
+        }
+        const saveBtn = document.getElementById('scanSaveAllBtn');
+        if (saveBtn) {
+          saveBtn.addEventListener('click', () => {
+            let added = 0;
+            let updated = 0;
+            document.querySelectorAll('.scan-row-item').forEach(rowEl => {
+              const chk = rowEl.querySelector('.scan-row-chk');
+              if (!chk || !chk.checked) return;
+              const idx = parseInt(rowEl.dataset.idx, 10);
+              const base = records[idx] || {};
+              const cid = fixedClassId || (rowEl.querySelector('.scan-row-cls') ? rowEl.querySelector('.scan-row-cls').value : defaultCid);
+              const name = cleanUpper(rowEl.querySelector('.scan-row-name').value);
+              const fatherName = cleanUpper(rowEl.querySelector('.scan-row-father').value);
+              const phone = cleanPhone(rowEl.querySelector('.scan-row-phone').value);
+              const srNo = cleanUpper(rowEl.querySelector('.scan-row-sr').value);
+              const rollNo = cleanUpper(rowEl.querySelector('.scan-row-roll').value);
+              if (!name || phone.length !== 10) return;
+
+              const existing = state.students.find(s =>
+                s.classId === cid && ((srNo && s.srNo === srNo) || (s.name === name && s.phone === phone))
+              );
+              const payload = {
+                classId: cid,
+                rollNo,
+                srNo,
+                nicCode: base.nicCode || '',
+                name,
+                fatherName,
+                motherName: base.motherName || '',
+                dob: base.dob || '',
+                gender: base.gender || 'MALE',
+                category: base.category || 'GEN',
+                address: base.address || '',
+                phone,
+                updatedAt: Date.now()
+              };
+              if (existing) {
+                Object.assign(existing, payload);
+                updated++;
+              } else {
+                state.students.push({ id: createId('STU'), photo: '', ...payload });
+                added++;
+              }
+              state.classTimestamps[cid] = Date.now();
+            });
+            persistState();
+            closeModal();
+            render();
+            showToast(`Smart Scan Saved: ${added} added, ${updated} updated!`, 'success');
+          });
+        }
+      }
+
+      async function scanPdfOrPhotoStudents(file, fixedClassId = null) {
+        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+        const isImg = file.type && file.type.startsWith('image/');
+        openModal({
+          title: isPdf ? 'Scanning PDF Register...' : 'Scanning Photo (OCR)...',
+          bodyHtml: `
+            <div class="py-6 text-center space-y-3">
+              <div class="text-sm font-bold text-[#0f294a]" id="scanProgressText">File read ho rahi hai, kripya intezaar karein...</div>
+              <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                <div id="scanProgressBar" class="h-full bg-emerald-500 transition-all duration-200" style="width:15%"></div>
+              </div>
+              <p class="text-[11px] text-slate-500">Auto-detecting Student Name, Father Name, SR/Roll &amp; 10-Digit Mobile Numbers...</p>
+            </div>
+          `,
+          footerHtml: ''
+        });
+        const setProg = (msg, pct) => {
+          const t = document.getElementById('scanProgressText');
+          const b = document.getElementById('scanProgressBar');
+          if (t) t.textContent = msg;
+          if (b) b.style.width = `${Math.min(100, pct)}%`;
+        };
+
+        try {
+          let fullText = '';
+          if (isPdf) {
+            if (!window.pdfjsLib) throw new Error('PDF scanner library load nahi hui (internet check karein).');
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+            const buf = await file.arrayBuffer();
+            const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+            const maxPages = Math.min(pdf.numPages, 15);
+            for (let p = 1; p <= maxPages; p++) {
+              setProg(`PDF Page ${p} / ${maxPages} scan ho raha hai...`, 15 + Math.round((p / maxPages) * 45));
+              const page = await pdf.getPage(p);
+              const tc = await page.getTextContent();
+              // Group text items by Y coordinate to preserve table rows
+              const yMap = new Map();
+              tc.items.forEach(it => {
+                const yKey = Math.round((it.transform && it.transform[5] ? it.transform[5] : 0) / 6) * 6;
+                if (!yMap.has(yKey)) yMap.set(yKey, []);
+                yMap.get(yKey).push(it.str);
+              });
+              const pageLines = Array.from(yMap.entries())
+                .sort((a, b) => b[0] - a[0])
+                .map(([, parts]) => parts.join(' ').trim())
+                .filter(Boolean);
+              fullText += pageLines.join('\n') + '\n';
+            }
+            // If scanned image PDF (very little text), fallback to OCR on first 3 pages!
+            if (fullText.replace(/\s/g, '').length < 25 && window.Tesseract) {
+              const ocrPages = Math.min(pdf.numPages, 3);
+              for (let p = 1; p <= ocrPages; p++) {
+                setProg(`Scanned PDF detect hua — Page ${p}/${ocrPages} OCR chal raha hai...`, 60 + Math.round((p / ocrPages) * 35));
+                const page = await pdf.getPage(p);
+                const vp = page.getViewport({ scale: 2 });
+                const cv = document.createElement('canvas');
+                cv.width = vp.width;
+                cv.height = vp.height;
+                await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+                const res = await window.Tesseract.recognize(cv, 'eng');
+                fullText += (res && res.data && res.data.text ? res.data.text : '') + '\n';
+                cv.width = 0; cv.height = 0;
+              }
+            }
+          } else if (isImg) {
+            if (!window.Tesseract) throw new Error('Photo OCR library load nahi hui (internet check karein).');
+            setProg('Photo OCR engine start ho raha hai...', 25);
+            const res = await window.Tesseract.recognize(file, 'eng', {
+              logger: m => {
+                if (m && m.status === 'recognizing text') {
+                  setProg(`Photo scan ho rahi hai... ${Math.round((m.progress || 0) * 100)}%`, 30 + Math.round((m.progress || 0) * 65));
+                }
+              }
+            });
+            fullText = res && res.data && res.data.text ? res.data.text : '';
+          }
+
+          setProg('Details extract ho rahi hain...', 98);
+          const records = parseStudentsFromRawText(fullText, fixedClassId);
+          openSmartScanReviewModal(records, fullText, fixedClassId, isPdf ? 'PDF' : 'Photo OCR');
+        } catch (err) {
+          closeModal();
+          showToast(err.message || 'Auto-scan fail hua.', 'error');
+        }
+      }
+
       function handleImportFile(file, fixedClassId = null) {
         if (!file) return;
+        const lower = (file.name || '').toLowerCase();
+        if (file.type === 'application/pdf' || lower.endsWith('.pdf') || (file.type && file.type.startsWith('image/'))) {
+          scanPdfOrPhotoStudents(file, fixedClassId);
+          return;
+        }
         const reader = new FileReader();
         reader.onload = function (e) {
           try {
@@ -2496,6 +2881,7 @@
       // 8. RENDER ENGINE
       // =========================================================================
       function render() {
+        const prevScrollY = window.scrollY || 0;
         const root = document.getElementById('appRoot');
         checkBackupBanner();
         if (!session) {
@@ -2508,6 +2894,7 @@
           root.innerHTML = renderAdminApp();
           bindAdminEvents();
         }
+        if (prevScrollY > 0) window.scrollTo(0, prevScrollY);
       }
 
       // -------------------------------------------------------------------------
@@ -2615,7 +3002,7 @@
             session = {
               role: 'teacher',
               teacherRole: isSubjectTeacher ? 'subject_teacher' : 'class_teacher',
-              assignedSubjects: Array.isArray(teacher.subjects) ? [...teacher.subjects] : [],
+              assignedSubjects: getTeacherSubjectsForClass(teacher, teacher.classIds[0]),
               teacherId: teacher.id,
               name: teacher.name,
               classId: teacher.classIds[0],
@@ -2785,10 +3172,9 @@
         const previewMsg = buildHomeworkMessage(cls.id, ui.selectedDate, null);
         const curTeacher = session && session.role === 'teacher' ? state.teachers.find(t => t.id === session.teacherId) : null;
         const multiClasses = curTeacher && curTeacher.classIds && curTeacher.classIds.length > 1 ? curTeacher.classIds : [];
-        const assignedSubs = curTeacher && Array.isArray(curTeacher.subjects) && curTeacher.subjects.length ? curTeacher.subjects : [];
-        const subjectChoices = assignedSubs.length
-          ? [...new Set([...assignedSubs, ...cls.subjects])]
-          : cls.subjects;
+        const isSubTch = Boolean(curTeacher && curTeacher.role === 'subject_teacher');
+        const assignedSubs = isSubTch ? getTeacherSubjectsForClass(curTeacher, cls.id) : [];
+        const subjectChoices = isSubTch && assignedSubs.length ? assignedSubs : cls.subjects;
 
         return `
           <div class="space-y-5 fade-in">
@@ -2805,8 +3191,9 @@
                   ${multiClasses.map(cid => {
                     const cObj = getClassById(cid);
                     const cHws = getHomeworksFor(cid, ui.selectedDate);
-                    const myDone = assignedSubs.length
-                      ? cHws.some(h => assignedSubs.includes(h.subject))
+                    const cidSubs = isSubTch ? getTeacherSubjectsForClass(curTeacher, cid) : [];
+                    const myDone = cidSubs.length
+                      ? cHws.some(h => cidSubs.includes(h.subject))
                       : cHws.length > 0;
                     const active = cid === cls.id;
                     return `
@@ -2830,7 +3217,7 @@
               <div class="flex items-center gap-2 flex-wrap">
                 <button id="topShareHwPdfBtn" type="button" class="px-3 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold">📄 Homework PDF</button>
                 <button id="printNoticeBtn" type="button" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold">Print A4 Sheet</button>
-                <button id="goDispatchBtn" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">Send to Parents →</button>
+                ${isSubTch ? '' : '<button id="goDispatchBtn" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">Send to Parents →</button>'}
               </div>
             </div>
 
@@ -2858,6 +3245,7 @@
                       <div class="flex items-center gap-1">
                         <button id="voiceHwHiBtn" type="button" class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-bold">🎙️ Hindi Bolkar</button>
                         <button id="voiceHwEnBtn" type="button" class="px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 text-sky-950 text-[11px] font-bold">🎙️ English</button>
+                        <button id="transHwHiEnBtn" type="button" class="px-2 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-950 text-[11px] font-bold" title="Hindi ko English mein translate karein">🌐 Hi→En</button>
                       </div>
                     </div>
                     <textarea id="hwDetails" rows="4" required placeholder="Yahan subject ka homework likhein ya mic button dabakar bolein..."
@@ -2896,7 +3284,13 @@
                       ${escapeHtml(formatDisplayDate(ui.selectedDate))} — Subject List (${hws.length})
                     </h2>
                   </div>
-                  ${hws.length === 0 ? `
+                  ${(() => {
+                const missing = cls.subjects.filter(sub => !hws.some(hw => hw.subject === sub));
+                return missing.length
+                  ? `<div class="mb-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs"><strong>⚠️ Pending Subjects (${missing.length}):</strong> ${escapeHtml(missing.join(', '))}</div>`
+                  : `<div class="mb-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">✓ Sabhi class subjects ka homework receive ho chuka hai.</div>`;
+              })()}
+              ${hws.length === 0 ? `
                     <div class="text-center py-8 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-slate-500 text-sm">
                       Is date ke liye abhi koi homework add nahi hua hai. Left form se add karein.
                     </div>
@@ -2909,10 +3303,10 @@
                               <span class="inline-block px-2.5 py-0.5 rounded-md bg-[#0f294a] text-white text-[11px] font-bold">${escapeHtml(h.subject)}</span>
                               ${h.title ? `<span class="ml-2 text-xs font-bold text-slate-800">${escapeHtml(h.title)}</span>` : ''}
                             </div>
-                            <div class="flex items-center gap-1.5 shrink-0">
+                            ${(isSubTch && h.teacherId && h.teacherId !== session.teacherId) ? '' : `<div class="flex items-center gap-1.5 shrink-0">
                               <button type="button" data-edit-hw="${escapeHtml(h.id)}" class="edit-hw-btn px-2.5 py-1 rounded-lg bg-sky-100 text-sky-800 text-xs font-bold hover:bg-sky-200">Edit</button>
                               <button type="button" data-del-hw="${escapeHtml(h.id)}" class="del-hw-btn px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 text-xs font-bold hover:bg-rose-200">Delete</button>
-                            </div>
+                            </div>`}
                           </div>
                           <p class="text-sm text-slate-700 mt-2 whitespace-pre-wrap leading-relaxed">${escapeHtml(h.details)}</p>
                           ${Array.isArray(h.attachments) && h.attachments.length ? `
@@ -3216,8 +3610,8 @@
                 <div class="text-xs font-bold text-slate-700">Bulk Import / Export (Excel ya CSV)</div>
                 <div class="flex flex-wrap gap-2">
                   <label class="cursor-pointer px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold hover:bg-sky-100">
-                    Import Excel/CSV
-                    <input id="importClassParentsFile" type="file" accept=".csv,.xlsx,.xls" class="hidden" />
+                    📥 Scan Excel / PDF / Photo
+                    <input id="importClassParentsFile" type="file" accept=".csv,.xlsx,.xls,.pdf,image/*" class="hidden" />
                   </label>
                   <button id="exportClassParentsBtn" type="button" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">Export CSV</button>
                   <button id="downloadSampleBtn" type="button" class="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold hover:bg-amber-100">Sample Sheet</button>
@@ -3460,7 +3854,10 @@
                   <div class="p-3 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2">
                     <div class="flex items-center justify-between">
                       <label class="text-xs font-extrabold text-sky-900">ENGLISH DETAILS</label>
-                      <button id="voiceNtcEnBtn" type="button" class="px-2 py-0.5 rounded bg-sky-200 text-sky-950 text-[11px] font-bold">🎙️ Speak English</button>
+                      <div class="flex items-center gap-1">
+                        <button id="transNtcHiEnBtn" type="button" class="px-2 py-0.5 rounded bg-emerald-200 text-emerald-950 text-[11px] font-bold">🌐 Auto from Hindi</button>
+                        <button id="voiceNtcEnBtn" type="button" class="px-2 py-0.5 rounded bg-sky-200 text-sky-950 text-[11px] font-bold">🎙️ Speak English</button>
+                      </div>
                     </div>
                     <input id="ntcTitleEn" type="text" value="${escapeHtml(d.titleEn)}" placeholder="Heading (e.g. HOLIDAY NOTICE)" class="uppercase-input w-full px-3 py-1.5 rounded-lg border border-sky-300 text-xs font-bold bg-white" />
                     <textarea id="ntcBodyEn" rows="3" placeholder="Type or speak English details here..." class="w-full px-3 py-2 rounded-lg border border-sky-300 text-xs bg-white">${escapeHtml(d.bodyEn)}</textarea>
@@ -3569,6 +3966,8 @@
         if (vHi) vHi.addEventListener('click', () => startVoiceInput('ntcBodyHi', 'hi-IN'));
         const vEn = document.getElementById('voiceNtcEnBtn');
         if (vEn) vEn.addEventListener('click', () => startVoiceInput('ntcBodyEn', 'en-IN'));
+        const trNtc = document.getElementById('transNtcHiEnBtn');
+        if (trNtc) trNtc.addEventListener('click', () => runAutoTranslateOnField('ntcBodyHi', 'ntcBodyEn', 'hi|en', false));
 
         const fillHw = document.getElementById('fillFromHwBtn');
         if (fillHw) {
@@ -3643,7 +4042,6 @@
       function bindTeacherEvents() {
         const cls = getClassById(ui.selectedClassId);
         const tBtn1 = document.getElementById('themeToggleBtn'); if (tBtn1) tBtn1.addEventListener('click', toggleAppTheme);
-        const tBtn2 = document.getElementById('themeToggleBtn'); if (tBtn2) tBtn2.addEventListener('click', toggleAppTheme);
         document.getElementById('logoutBtn').addEventListener('click', handleLogout);
         document.getElementById('headerSyncBtn').addEventListener('click', () => syncWithFirebase('merge'));
 
@@ -3707,6 +4105,8 @@
         if (vHwHi) vHwHi.addEventListener('click', () => startVoiceInput('hwDetails', 'hi-IN'));
         const vHwEn = document.getElementById('voiceHwEnBtn');
         if (vHwEn) vHwEn.addEventListener('click', () => startVoiceInput('hwDetails', 'en-IN'));
+        const trHwBtn = document.getElementById('transHwHiEnBtn');
+        if (trHwBtn) trHwBtn.addEventListener('click', () => runAutoTranslateOnField('hwDetails', 'hwDetails', 'hi|en', true));
 
         renderPendingAttachmentsBox();
         const attInput = document.getElementById('hwAttachmentInput');
@@ -3729,10 +4129,22 @@
             const details = document.getElementById('hwDetails').value.trim();
             const dueDate = document.getElementById('hwDueDate').value;
             if (!details) return;
+            const curTch = state.teachers.find(t => t.id === session.teacherId);
+            if (curTch && curTch.role === 'subject_teacher') {
+              const allowedSubs = getTeacherSubjectsForClass(curTch, cls.id);
+              if (allowedSubs.length && !allowedSubs.includes(subject)) {
+                showToast('Aapko is class mein yeh subject assign nahi hai.', 'error');
+                return;
+              }
+            }
 
             if (ui.editingHomeworkId) {
               const item = state.homeworks.find(h => h.id === ui.editingHomeworkId);
               if (item) {
+                if (curTch && curTch.role === 'subject_teacher' && item.teacherId && item.teacherId !== session.teacherId) {
+                  showToast('Aap sirf apna homework edit kar sakte hain.', 'error');
+                  return;
+                }
                 item.subject = subject;
                 item.title = title;
                 item.details = details;
@@ -3754,6 +4166,7 @@
                 dueDate,
                 attachments: [...ui.pendingAttachments],
                 teacherName: session.name,
+                teacherId: session.teacherId,
                 updatedAt: Date.now()
               });
               ui.pendingAttachments = [];
@@ -4114,8 +4527,8 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <button id="dashAddStudentBtn" type="button" class="px-3.5 py-2 rounded-xl bg-[#0f294a] hover:bg-[#1a3f6e] text-white text-xs font-bold">+ Add Student</button>
                   <label class="cursor-pointer px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold hover:bg-sky-100">
-                    Import Excel/CSV
-                    <input id="dashImportParentsFile" type="file" accept=".csv,.xlsx,.xls" class="hidden" />
+                    📥 Scan Excel / PDF / Photo
+                    <input id="dashImportParentsFile" type="file" accept=".csv,.xlsx,.xls,.pdf,image/*" class="hidden" />
                   </label>
                   <button id="dashExportParentsBtn" type="button" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">Export CSV</button>
                   <button id="dashOpenFullDirBtn" type="button" class="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold">Full Directory →</button>
@@ -4285,7 +4698,10 @@
                           <div class="font-bold text-slate-900">${escapeHtml(t.name)}</div>
                           <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
                             <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${t.role === 'subject_teacher' ? 'bg-purple-100 text-purple-900' : 'bg-slate-100 text-slate-700'}">${t.role === 'subject_teacher' ? 'SUBJECT TEACHER' : 'CLASS TEACHER'}</span>
-                            ${Array.isArray(t.subjects) && t.subjects.length ? `<span class="text-[10px] font-semibold text-sky-800">${escapeHtml(t.subjects.join(', '))}</span>` : ''}
+                            ${t.role === 'subject_teacher' && t.teachingAssignments && Object.keys(t.teachingAssignments).length
+                              ? `<span class="text-[10px] font-semibold text-sky-800">${escapeHtml(Object.entries(t.teachingAssignments).map(([cid, subs]) => `${cid}: ${subs.join(', ')}`).join(' | '))}</span>`
+                              : (Array.isArray(t.subjects) && t.subjects.length ? `<span class="text-[10px] font-semibold text-sky-800">${escapeHtml(t.subjects.join(', '))}</span>` : '')
+                            }
                           </div>
                           ${t.phone ? `<div class="text-xs text-slate-500 mt-0.5">${escapeHtml(t.phone)}</div>` : ''}
                         </td>
@@ -4363,8 +4779,8 @@
               <div class="flex flex-wrap items-center gap-2">
                 <button id="adminAddStudentBtn" type="button" class="px-3.5 py-2 rounded-xl bg-[#0f294a] text-white text-xs font-bold">+ Add Student</button>
                 <label class="cursor-pointer px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-bold hover:bg-sky-100">
-                  Import Excel/CSV
-                  <input id="adminImportAllParents" type="file" accept=".csv,.xlsx,.xls" class="hidden" />
+                  📥 Scan Excel / PDF / Photo
+                  <input id="adminImportAllParents" type="file" accept=".csv,.xlsx,.xls,.pdf,image/*" class="hidden" />
                 </label>
                 <button id="adminExportAllParents" type="button" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">Export CSV</button>
                 <button id="adminSampleCsvBtn" type="button" class="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">Sample CSV</button>
@@ -4557,9 +4973,9 @@
                 </div>
               </div>
               <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Assigned Subject(s) — Optional (Comma Separated)</label>
-                <input id="mTchSubjects" type="text" value="${existing && Array.isArray(existing.subjects) ? escapeHtml(existing.subjects.join(', ')) : ''}" placeholder="e.g. MATHS, SCIENCE (Khali chhodein = All Subjects)"
-                  class="uppercase-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
+                <label class="block text-xs font-bold text-slate-600 mb-1">Class-Wise Subject Assignment (Subject Teacher ke liye)</label>
+                <textarea id="mTchAssignments" rows="3" placeholder="Har line mein CLASS_ID: SUBJECT1, SUBJECT2&#10;Example: CLS5: MATHS, SCIENCE&#10;CLS6: ENGLISH" class="uppercase-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold">${existing && existing.teachingAssignments && Object.keys(existing.teachingAssignments).length ? escapeHtml(Object.entries(existing.teachingAssignments).map(([cid, subs]) => `${cid}: ${subs.join(', ')}`).join('\n')) : (existing && Array.isArray(existing.subjects) && existing.subjects.length ? escapeHtml((existing.classIds || []).map(cid => `${cid}: ${existing.subjects.join(', ')}`).join('\n')) : '')}</textarea>
+                <p class="text-[10px] text-slate-500 mt-0.5">Class Teacher ke liye khali chhodein (unhe poori class ke subjects milenge).</p>
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div>
@@ -4609,7 +5025,16 @@
         document.getElementById('mTchSave').addEventListener('click', () => {
           const name = cleanUpper(document.getElementById('mTchName').value);
           const role = document.getElementById('mTchRole').value;
-          const subjects = document.getElementById('mTchSubjects').value.split(',').map(s => cleanUpper(s)).filter(Boolean);
+          const rawAssign = document.getElementById('mTchAssignments').value.trim();
+          const teachingAssignments = {};
+          rawAssign.split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach(line => {
+            const parts = line.split(':');
+            if (parts.length < 2) return;
+            const cid = cleanUpper(parts.shift());
+            const subs = parts.join(':').split(',').map(x => cleanUpper(x)).filter(Boolean);
+            if (cid && subs.length) teachingAssignments[cid] = subs;
+          });
+          const subjects = [...new Set(Object.values(teachingAssignments).flat())];
           const code = cleanUpper(document.getElementById('mTchCode').value);
           const phone = cleanPhone(document.getElementById('mTchPhone').value);
           const active = document.getElementById('mTchActive').checked;
@@ -4619,17 +5044,22 @@
           const dup = state.teachers.find(t => cleanUpper(t.code) === code && (!existing || t.id !== existing.id));
           if (dup) { showToast('Yeh Login Code kisi aur teacher ko assigned hai.', 'error'); return; }
 
+          if (role === 'subject_teacher') {
+            const missingCls = classIds.filter(cid => !teachingAssignments[cid] || !teachingAssignments[cid].length);
+            if (missingCls.length) { showToast(`Subject Teacher ke liye ${missingCls.join(', ')} ka subject likhein (e.g. ${missingCls[0]}: MATHS).`, 'error'); return; }
+          }
           if (existing) {
             existing.name = name;
             existing.role = role;
             existing.subjects = subjects;
+            existing.teachingAssignments = teachingAssignments;
             existing.code = code;
             existing.phone = phone;
             existing.classIds = classIds;
             existing.active = active;
             existing.updatedAt = Date.now();
           } else {
-            state.teachers.push({ id: createId('TCH'), name, role, subjects, code, phone, classIds, active, updatedAt: Date.now() });
+            state.teachers.push({ id: createId('TCH'), name, role, subjects, teachingAssignments, code, phone, classIds, active, updatedAt: Date.now() });
           }
           persistState();
           closeModal();
@@ -4825,6 +5255,7 @@
       }
 
       function bindAdminEvents() {
+        const tBtnAdmin = document.getElementById('themeToggleBtn'); if (tBtnAdmin) tBtnAdmin.addEventListener('click', toggleAppTheme);
         document.getElementById('logoutBtn').addEventListener('click', handleLogout);
         document.getElementById('headerSyncBtn').addEventListener('click', () => syncWithFirebase('merge'));
 
@@ -5074,7 +5505,7 @@
           fbForm.addEventListener('submit', (e) => {
             e.preventDefault();
             state.settings.firebaseUrl = document.getElementById('setFirebaseUrl').value.trim();
-            state.settings.firebaseNode = document.getElementById('setFirebaseNode').value.trim() || 'mayurakshi_homework_v1';
+            state.settings.firebaseNode = document.getElementById('setFirebaseNode').value.trim() || 'mayurakshi_hw_sync_9x4k7m2p';
             state.settings.autoSync = document.getElementById('setAutoSync').checked;
             localAuthSecrets.firebaseAuthToken = document.getElementById('setFirebaseToken').value.trim();
             saveLocalAuthSecrets();
@@ -5168,6 +5599,8 @@
         if (vHwHi) vHwHi.addEventListener('click', () => startVoiceInput('hwDetails', 'hi-IN'));
         const vHwEn = document.getElementById('voiceHwEnBtn');
         if (vHwEn) vHwEn.addEventListener('click', () => startVoiceInput('hwDetails', 'en-IN'));
+        const trHwBtn = document.getElementById('transHwHiEnBtn');
+        if (trHwBtn) trHwBtn.addEventListener('click', () => runAutoTranslateOnField('hwDetails', 'hwDetails', 'hi|en', true));
 
         renderPendingAttachmentsBox();
         const attInput = document.getElementById('hwAttachmentInput');
