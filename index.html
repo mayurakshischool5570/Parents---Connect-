@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="app-version" content="2.3.0" />
+  <meta name="app-version" content="2.4.0" />
   <meta name="theme-color" content="#0f294a" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -132,7 +132,7 @@
       // =========================================================================
       // 1. CONFIGURATION & DEFAULT SCHEMA
       // =========================================================================
-      const APP_VERSION = '2.3.0';
+      const APP_VERSION = '2.4.0';
       const DB_NAME = 'MayurakshiHomeworkDB';
       const DB_VERSION = 2;
       const DB_STORE = 'stateStore';
@@ -214,6 +214,8 @@
         return DEFAULT_CLASSES.map(c => ({
           id: `TCH_${c.id}`,
           name: `${c.name} TEACHER`,
+          role: 'class_teacher',
+          subjects: [],
           code: codes[c.id] || `${c.id}01`,
           phone: '',
           classIds: [c.id],
@@ -2609,8 +2611,11 @@
               return;
             }
             resetLoginAttempts();
+            const isSubjectTeacher = teacher.role === 'subject_teacher';
             session = {
               role: 'teacher',
+              teacherRole: isSubjectTeacher ? 'subject_teacher' : 'class_teacher',
+              assignedSubjects: Array.isArray(teacher.subjects) ? [...teacher.subjects] : [],
               teacherId: teacher.id,
               name: teacher.name,
               classId: teacher.classIds[0],
@@ -2618,7 +2623,7 @@
               expiresAt: Date.now() + SESSION_TTL_MS
             };
             ui.selectedClassId = teacher.classIds[0];
-            ui.teacherTab = 'parents';
+            ui.teacherTab = isSubjectTeacher ? 'homework' : 'parents';
             saveSession();
             showToast(`Welcome ${teacher.name}!`, 'success');
             render();
@@ -2733,16 +2738,23 @@
               </div>
             </div>
 
-            <!-- Teacher Tabs -->
-            <div class="bg-[#163861] border-t border-white/10">
-              <div class="max-w-5xl mx-auto px-4 flex gap-1 overflow-x-auto tab-scroll">
-                ${renderTabBtn('parents', `Students Details (${students.length})`, ui.teacherTab)}
-                ${renderTabBtn('homework', `Homework (${todaysHw.length})`, ui.teacherTab)}
-                ${renderTabBtn('dispatch', `Send to Parents (${sentCount}/${students.length})`, ui.teacherTab)}
-                ${renderTabBtn('attendance', 'Attendance', ui.teacherTab)}
-                ${renderTabBtn('notice', 'Notice Photo', ui.teacherTab)}
-                ${renderTabBtn('history', 'History', ui.teacherTab)}
-              </div>
+            <!-- Teacher Icon-Grid Navigation (Zero Horizontal Slider!) -->
+            <div class="bg-[#133258] border-t border-white/10 px-3 py-2">
+              ${teacher && teacher.role === 'subject_teacher' ? `
+                <div class="max-w-5xl mx-auto grid grid-cols-2 gap-1.5">
+                  ${renderTabBtn('homework', `📝 Add Homework (${todaysHw.length})`, ui.teacherTab)}
+                  ${renderTabBtn('history', '🕒 Class History', ui.teacherTab)}
+                </div>
+              ` : `
+                <div class="max-w-5xl mx-auto grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                  ${renderTabBtn('parents', `👥 Students (${students.length})`, ui.teacherTab)}
+                  ${renderTabBtn('homework', `📝 Homework (${todaysHw.length})`, ui.teacherTab)}
+                  ${renderTabBtn('dispatch', `📤 Send (${sentCount}/${students.length})`, ui.teacherTab)}
+                  ${renderTabBtn('attendance', '✅ Attend.', ui.teacherTab)}
+                  ${renderTabBtn('notice', '🖼️ Notice', ui.teacherTab)}
+                  ${renderTabBtn('history', '🕒 History', ui.teacherTab)}
+                </div>
+              `}
             </div>
           </header>
 
@@ -2761,7 +2773,7 @@
       function renderTabBtn(id, label, activeId) {
         const active = id === activeId;
         return `
-          <button type="button" data-tab="${id}" class="nav-tab-btn whitespace-nowrap px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 transition ${active ? 'border-amber-400 text-amber-300 bg-white/5' : 'border-transparent text-sky-100 hover:text-white'}">
+          <button type="button" data-tab="${id}" class="nav-tab-btn px-2 py-2 rounded-xl text-[11px] sm:text-xs font-bold text-center truncate transition ${active ? 'bg-amber-400 text-slate-950 shadow-sm' : 'bg-white/10 text-sky-100 hover:bg-white/20'}">
             ${escapeHtml(label)}
           </button>
         `;
@@ -2771,9 +2783,43 @@
         const hws = getHomeworksFor(cls.id, ui.selectedDate);
         const editing = ui.editingHomeworkId ? state.homeworks.find(h => h.id === ui.editingHomeworkId) : null;
         const previewMsg = buildHomeworkMessage(cls.id, ui.selectedDate, null);
+        const curTeacher = session && session.role === 'teacher' ? state.teachers.find(t => t.id === session.teacherId) : null;
+        const multiClasses = curTeacher && curTeacher.classIds && curTeacher.classIds.length > 1 ? curTeacher.classIds : [];
+        const assignedSubs = curTeacher && Array.isArray(curTeacher.subjects) && curTeacher.subjects.length ? curTeacher.subjects : [];
+        const subjectChoices = assignedSubs.length
+          ? [...new Set([...assignedSubs, ...cls.subjects])]
+          : cls.subjects;
 
         return `
           <div class="space-y-5 fade-in">
+            ${multiClasses.length ? `
+              <!-- Multi-Class Subject Teacher 1-Tap Switcher -->
+              <div class="bg-white rounded-2xl p-4 shadow-sm border border-sky-200">
+                <div class="flex items-center justify-between flex-wrap gap-2 mb-2.5">
+                  <div class="text-xs font-extrabold text-[#0f294a] uppercase tracking-wide">
+                    📚 Apni Assigned Classes (1-Tap Switch)${assignedSubs.length ? ` • Subject: ${escapeHtml(assignedSubs.join(', '))}` : ''}
+                  </div>
+                  <span class="text-[11px] text-slate-500">✓ = Aaj ka homework saved</span>
+                </div>
+                <div class="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-2">
+                  ${multiClasses.map(cid => {
+                    const cObj = getClassById(cid);
+                    const cHws = getHomeworksFor(cid, ui.selectedDate);
+                    const myDone = assignedSubs.length
+                      ? cHws.some(h => assignedSubs.includes(h.subject))
+                      : cHws.length > 0;
+                    const active = cid === cls.id;
+                    return `
+                      <button type="button" data-quick-cls="${escapeHtml(cid)}" class="quick-cls-chip px-2.5 py-2 rounded-xl text-xs font-extrabold border transition flex items-center justify-center gap-1 ${active ? 'bg-[#0f294a] text-white border-[#0f294a] shadow' : myDone ? 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100' : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'}">
+                        <span class="truncate">${escapeHtml(cObj ? cObj.name : cid)}</span>
+                        ${myDone ? '<span class="text-emerald-500 font-black">✓</span>' : ''}
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            ` : ''}
+
             <!-- Date Bar -->
             <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center gap-3 flex-wrap">
@@ -2798,7 +2844,7 @@
                   <div>
                     <label class="block text-xs font-bold text-slate-600 mb-1">Subject *</label>
                     <select id="hwSubject" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold bg-white">
-                      ${cls.subjects.map(sub => `<option value="${escapeHtml(sub)}" ${editing && editing.subject === sub ? 'selected' : ''}>${escapeHtml(sub)}</option>`).join('')}
+                      ${subjectChoices.map(sub => `<option value="${escapeHtml(sub)}" ${(editing ? editing.subject === sub : (assignedSubs.length && assignedSubs[0] === sub)) ? 'selected' : ''}>${escapeHtml(sub)}${assignedSubs.includes(sub) ? ' ★' : ''}</option>`).join('')}
                     </select>
                   </div>
                   <div>
@@ -3601,6 +3647,15 @@
         document.getElementById('logoutBtn').addEventListener('click', handleLogout);
         document.getElementById('headerSyncBtn').addEventListener('click', () => syncWithFirebase('merge'));
 
+        document.querySelectorAll('.quick-cls-chip').forEach(btn => {
+          btn.addEventListener('click', () => {
+            ui.selectedClassId = btn.dataset.quickCls;
+            session.classId = ui.selectedClassId;
+            ui.editingHomeworkId = null;
+            saveSession();
+            render();
+          });
+        });
         const sw = document.getElementById('teacherClassSwitch');
         if (sw) {
           sw.addEventListener('change', (e) => {
@@ -3956,17 +4011,17 @@
               </div>
             </div>
 
-            <!-- Admin Tabs -->
-            <div class="bg-[#163861] border-t border-white/10">
-              <div class="max-w-6xl mx-auto px-4 flex gap-1 overflow-x-auto tab-scroll">
-                ${renderTabBtn('dashboard', 'Dashboard', ui.adminTab)}
-                ${renderTabBtn('teachers', `Teachers & Codes (${state.teachers.length})`, ui.adminTab)}
-                ${renderTabBtn('homework', 'All Homework', ui.adminTab)}
-                ${renderTabBtn('attendance', 'Attendance', ui.adminTab)}
-                ${renderTabBtn('notice', 'Notice Photo', ui.adminTab)}
-                ${renderTabBtn('parents', `All Parents (${state.students.length})`, ui.adminTab)}
-                ${renderTabBtn('classes', 'Classes & Subjects', ui.adminTab)}
-                ${renderTabBtn('settings', 'Sync & Settings', ui.adminTab)}
+            <!-- Admin Icon-Grid Navigation (Zero Horizontal Slider!) -->
+            <div class="bg-[#133258] border-t border-white/10 px-3 py-2">
+              <div class="max-w-6xl mx-auto grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                ${renderTabBtn('dashboard', '🏠 Home', ui.adminTab)}
+                ${renderTabBtn('parents', `👥 Students`, ui.adminTab)}
+                ${renderTabBtn('teachers', `🧑‍🏫 Staff`, ui.adminTab)}
+                ${renderTabBtn('homework', '📝 Homework', ui.adminTab)}
+                ${renderTabBtn('attendance', '✅ Attend.', ui.adminTab)}
+                ${renderTabBtn('notice', '🖼️ Notice', ui.adminTab)}
+                ${renderTabBtn('classes', '📚 Classes', ui.adminTab)}
+                ${renderTabBtn('settings', '⚙️ Settings', ui.adminTab)}
               </div>
             </div>
           </header>
@@ -4228,7 +4283,11 @@
                       <tr class="hover:bg-slate-50">
                         <td class="py-3 px-4">
                           <div class="font-bold text-slate-900">${escapeHtml(t.name)}</div>
-                          ${t.phone ? `<div class="text-xs text-slate-500">${escapeHtml(t.phone)}</div>` : ''}
+                          <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${t.role === 'subject_teacher' ? 'bg-purple-100 text-purple-900' : 'bg-slate-100 text-slate-700'}">${t.role === 'subject_teacher' ? 'SUBJECT TEACHER' : 'CLASS TEACHER'}</span>
+                            ${Array.isArray(t.subjects) && t.subjects.length ? `<span class="text-[10px] font-semibold text-sky-800">${escapeHtml(t.subjects.join(', '))}</span>` : ''}
+                          </div>
+                          ${t.phone ? `<div class="text-xs text-slate-500 mt-0.5">${escapeHtml(t.phone)}</div>` : ''}
                         </td>
                         <td class="py-3 px-4">
                           <span class="inline-block px-2.5 py-1 rounded-lg bg-amber-100 text-amber-950 font-mono font-extrabold text-xs tracking-wider">${escapeHtml(t.code)}</span>
@@ -4483,10 +4542,24 @@
           title: existing ? 'Edit Teacher & Login Code' : 'Add New Teacher',
           bodyHtml: `
             <form id="modalTeacherForm" class="space-y-3.5">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Teacher Name *</label>
+                  <input id="mTchName" type="text" required value="${existing ? escapeHtml(existing.name) : ''}" placeholder="e.g. MATHS TEACHER"
+                    class="uppercase-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Teacher Role *</label>
+                  <select id="mTchRole" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white">
+                    <option value="class_teacher" ${!existing || existing.role !== 'subject_teacher' ? 'selected' : ''}>Class Teacher (Full Class)</option>
+                    <option value="subject_teacher" ${existing && existing.role === 'subject_teacher' ? 'selected' : ''}>Subject Teacher (Multi-Class HW)</option>
+                  </select>
+                </div>
+              </div>
               <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Teacher Name *</label>
-                <input id="mTchName" type="text" required value="${existing ? escapeHtml(existing.name) : ''}" placeholder="e.g. CLASS 5 TEACHER"
-                  class="uppercase-input w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold" />
+                <label class="block text-xs font-bold text-slate-600 mb-1">Assigned Subject(s) — Optional (Comma Separated)</label>
+                <input id="mTchSubjects" type="text" value="${existing && Array.isArray(existing.subjects) ? escapeHtml(existing.subjects.join(', ')) : ''}" placeholder="e.g. MATHS, SCIENCE (Khali chhodein = All Subjects)"
+                  class="uppercase-input w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold" />
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <div>
@@ -4535,6 +4608,8 @@
         });
         document.getElementById('mTchSave').addEventListener('click', () => {
           const name = cleanUpper(document.getElementById('mTchName').value);
+          const role = document.getElementById('mTchRole').value;
+          const subjects = document.getElementById('mTchSubjects').value.split(',').map(s => cleanUpper(s)).filter(Boolean);
           const code = cleanUpper(document.getElementById('mTchCode').value);
           const phone = cleanPhone(document.getElementById('mTchPhone').value);
           const active = document.getElementById('mTchActive').checked;
@@ -4546,13 +4621,15 @@
 
           if (existing) {
             existing.name = name;
+            existing.role = role;
+            existing.subjects = subjects;
             existing.code = code;
             existing.phone = phone;
             existing.classIds = classIds;
             existing.active = active;
             existing.updatedAt = Date.now();
           } else {
-            state.teachers.push({ id: createId('TCH'), name, code, phone, classIds, active, updatedAt: Date.now() });
+            state.teachers.push({ id: createId('TCH'), name, role, subjects, code, phone, classIds, active, updatedAt: Date.now() });
           }
           persistState();
           closeModal();
