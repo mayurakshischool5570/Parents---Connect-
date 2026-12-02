@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="app-version" content="2.2.0" />
+  <meta name="app-version" content="2.3.0" />
   <meta name="theme-color" content="#0f294a" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -132,7 +132,7 @@
       // =========================================================================
       // 1. CONFIGURATION & DEFAULT SCHEMA
       // =========================================================================
-      const APP_VERSION = '2.2.0';
+      const APP_VERSION = '2.3.0';
       const DB_NAME = 'MayurakshiHomeworkDB';
       const DB_VERSION = 2;
       const DB_STORE = 'stateStore';
@@ -234,8 +234,8 @@
             recoveryHash: '',
             pinSalt: '',
             mustChangePin: true,
-            firebaseUrl: 'https://mayurakshi---school-default-rtdb.asia-southeast1.firebasedatabase.app',
-            firebaseNode: 'mayurakshi_homework_v1',
+            firebaseUrl: 'https://mayurakshi-parents-connect-default-rtdb.asia-southeast1.firebasedatabase.app',
+            firebaseNode: 'mayurakshi_hw_sync_9x4k7m2p',
             autoSync: false,
             lastBackupAt: Date.now(),
             lastSyncedAt: null,
@@ -708,10 +708,20 @@
       // 3. FIREBASE REALTIME DB CLOUD SYNC (Safe JSON Serialization + Smart Merge)
       // =========================================================================
       async function syncWithFirebase(mode = 'merge', silent = false) {
-        const baseUrl = String(state.settings.firebaseUrl || '').replace(/\/+$/, '');
-        const node = String(state.settings.firebaseNode || 'mayurakshi_homework_v1').replace(/[^a-zA-Z0-9_-]/g, '');
+        // Auto-pick latest typed values if Sync Settings form is currently open
+        const urlEl = document.getElementById('setFirebaseUrl');
+        const nodeEl = document.getElementById('setFirebaseNode');
+        const tokEl = document.getElementById('setFirebaseToken');
+        const autoEl = document.getElementById('setAutoSync');
+        if (urlEl && urlEl.value.trim()) state.settings.firebaseUrl = urlEl.value.trim();
+        if (nodeEl && nodeEl.value.trim()) state.settings.firebaseNode = nodeEl.value.trim();
+        if (tokEl) { localAuthSecrets.firebaseAuthToken = tokEl.value.trim(); saveLocalAuthSecrets(); }
+        if (autoEl) state.settings.autoSync = autoEl.checked;
+
+        const baseUrl = String(state.settings.firebaseUrl || '').trim().replace(/^https:\/\//i, 'https://').replace(/\/+$/, '');
+        const node = String(state.settings.firebaseNode || 'mayurakshi_hw_sync_9x4k7m2p').trim().replace(/[^a-zA-Z0-9_-]/g, '');
         if (!baseUrl || !baseUrl.startsWith('https://')) {
-          if (!silent) showToast('Valid HTTPS Firebase URL set karein.', 'error');
+          if (!silent) showToast('Valid https:// Firebase URL set karein.', 'error');
           return;
         }
         ui.syncStatus = 'syncing';
@@ -758,7 +768,8 @@
           }
         } catch (err) {
           ui.syncStatus = 'error';
-          if (!silent) showToast('Cloud Sync offline / auth error. Local data safe hai.', 'error');
+          const reason = err && err.message ? err.message : 'Network error';
+          if (!silent) showToast(`Cloud Sync fail (${reason}). Local data safe hai.`, 'error');
         }
         renderHeaderSyncBadge();
       }
