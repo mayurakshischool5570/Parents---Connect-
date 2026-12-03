@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mayurakshi-hw-v2140';
+const CACHE_NAME = 'mayurakshi-hw-v2141';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
