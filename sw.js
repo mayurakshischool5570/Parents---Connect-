@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mayurakshi-hw-v2350';
+const CACHE_NAME = 'mayurakshi-hw-v2352';
 const ASSETS = [
   './',
   './index.html',
