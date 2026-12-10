@@ -1,4 +1,5 @@
-const CACHE_NAME = 'mayurakshi-hw-v305';
+const CACHE_NAME = 'mayurakshi-hw-v306';
+const NAV_TIMEOUT_MS = 3500;
 const ASSETS = [
   './',
   './index.html',
@@ -29,15 +30,23 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+function fetchWithTimeout(request, ms) {
+  if (typeof AbortController === 'undefined') return fetch(request);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const reqUrl = new URL(e.request.url);
   if (reqUrl.origin !== self.location.origin) return;
+  if (reqUrl.searchParams.has('vcheck')) return;
 
   const isNav = e.request.mode === 'navigate' || reqUrl.pathname.endsWith('/index.html') || reqUrl.pathname.endsWith('/');
   if (isNav) {
     e.respondWith(
-      fetch(e.request)
+      fetchWithTimeout(e.request, NAV_TIMEOUT_MS)
         .then((res) => {
           if (res && res.ok && res.type === 'basic') {
             const copy = res.clone();
@@ -45,7 +54,7 @@ self.addEventListener('fetch', (e) => {
           }
           return res;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() => caches.match('./index.html').then((c) => c || new Response('', { status: 503, statusText: 'Offline' })))
     );
     return;
   }
@@ -53,13 +62,15 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     caches.match(e.request).then((cached) => {
       if (cached) return cached;
-      return fetch(e.request).then((res) => {
-        if (res && res.ok && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(e.request, copy)).catch(() => {});
-        }
-        return res;
-      });
+      return fetch(e.request)
+        .then((res) => {
+          if (res && res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(e.request, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => new Response('', { status: 503, statusText: 'Offline' }));
     })
   );
 });
