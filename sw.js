@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mayurakshi-hw-v308';
+const CACHE_NAME = 'mayurakshi-hw-v310';
 const NAV_TIMEOUT_MS = 3500;
 const ASSETS = [
   './',
@@ -10,10 +10,26 @@ const ASSETS = [
   './school-logo.png'
 ];
 
+const OFFLINE_HTML = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><style>body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f8fafc;color:#0f172a;text-align:center;padding:24px}.card{max-width:340px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 4px 16px rgba(15,23,42,.06)}h1{font-size:20px;margin:0 0 8px}p{font-size:14px;color:#475569;margin:0 0 16px}button{background:#0f294a;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer}</style></head><body><div class="card"><h1>📴 Offline</h1><p>Internet connection nahi hai. Connection aate hi retry karein.</p><button onclick="location.reload()">Retry</button></div></body></html>';
+
+function offlinePageResponse() {
+  return new Response(OFFLINE_HTML, {
+    status: 503,
+    statusText: 'Offline',
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  });
+}
+
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      Promise.allSettled(ASSETS.map((url) => cache.add(url).catch(() => {})))
+      Promise.allSettled(
+        ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'reload' }))
+            .then((res) => (res && res.ok && res.type === 'basic' ? cache.put(url, res) : null))
+            .catch(() => {})
+        )
+      )
     )
   );
 });
@@ -30,13 +46,6 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-function fetchWithTimeout(request, ms) {
-  if (typeof AbortController === 'undefined') return fetch(request);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
-}
-
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const reqUrl = new URL(e.request.url);
@@ -45,24 +54,35 @@ self.addEventListener('fetch', (e) => {
 
   const isNav = e.request.mode === 'navigate' || reqUrl.pathname.endsWith('/index.html') || reqUrl.pathname.endsWith('/');
   if (isNav) {
-    e.respondWith(
-      fetchWithTimeout(e.request, NAV_TIMEOUT_MS)
+    e.respondWith((async () => {
+      const netPromise = fetch(e.request)
         .then((res) => {
           if (res && res.ok && res.type === 'basic') {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy)).catch(() => {});
+            return res;
           }
+          if (res && res.status >= 500) return null;
           return res;
         })
-        .catch(() => caches.match('./index.html').then((c) => c || new Response('', { status: 503, statusText: 'Offline' })))
-    );
+        .catch(() => null);
+
+      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), NAV_TIMEOUT_MS));
+      const first = await Promise.race([netPromise, timeoutPromise]);
+
+      if (first && first !== 'TIMEOUT') return first;
+      const cached = await caches.match('./index.html');
+      if (cached) return cached;
+
+      const awaited = first === 'TIMEOUT' ? await netPromise : null;
+      return awaited || offlinePageResponse();
+    })());
     return;
   }
 
   e.respondWith(
     caches.match(e.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(e.request)
+      const netRefresh = fetch(e.request)
         .then((res) => {
           if (res && res.ok && res.type === 'basic') {
             const copy = res.clone();
@@ -70,7 +90,10 @@ self.addEventListener('fetch', (e) => {
           }
           return res;
         })
-        .catch(() => new Response('', { status: 503, statusText: 'Offline' }));
+        .catch(() => null);
+
+      if (cached) return cached;
+      return netRefresh.then((res) => res || new Response('', { status: 503, statusText: 'Offline' }));
     })
   );
 });
