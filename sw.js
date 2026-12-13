@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mayurakshi-hw-v310';
+const CACHE_NAME = 'mayurakshi-hw-v311';
 const NAV_TIMEOUT_MS = 3500;
 const ASSETS = [
   './',
