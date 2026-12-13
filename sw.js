@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v324';
+const CACHE_NAME = 'mayurakshi-hw-v326';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const NAV_TIMEOUT_MS = 3500;
 
@@ -147,9 +147,7 @@ self.addEventListener('fetch', (e) => {
       const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), NAV_TIMEOUT_MS));
       const first = await Promise.race([netPromise, timeoutPromise]);
       if (first && first !== 'TIMEOUT') return first;
-
-      const awaited = first === 'TIMEOUT' ? await netPromise : null;
-      return awaited || offlinePageResponse();
+      return offlinePageResponse();
     })());
     return;
   }
