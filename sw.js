@@ -1,11 +1,12 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v320';
+const CACHE_NAME = 'mayurakshi-hw-v322';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const NAV_TIMEOUT_MS = 3500;
 
 const ASSETS = [
   './',
   './index.html',
+  './tailwind.min.css',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
@@ -14,7 +15,6 @@ const ASSETS = [
 ];
 
 const LIB_ASSETS = [
-  'https://cdn.tailwindcss.com/3.4.17',
   'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
   'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
@@ -22,7 +22,6 @@ const LIB_ASSETS = [
 ];
 
 const LIB_HOSTS = new Set([
-  'cdn.tailwindcss.com',
   'cdn.sheetjs.com',
   'cdn.jsdelivr.net',
   'cdnjs.cloudflare.com',
@@ -142,12 +141,12 @@ self.addEventListener('fetch', (e) => {
     if (typeof e.waitUntil === 'function') e.waitUntil(netPromise);
 
     e.respondWith((async () => {
-      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), NAV_TIMEOUT_MS));
-      const first = await Promise.race([netPromise, timeoutPromise]);
-
-      if (first && first !== 'TIMEOUT') return first;
       const cached = await caches.match('./index.html');
       if (cached) return cached;
+
+      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), NAV_TIMEOUT_MS));
+      const first = await Promise.race([netPromise, timeoutPromise]);
+      if (first && first !== 'TIMEOUT') return first;
 
       const awaited = first === 'TIMEOUT' ? await netPromise : null;
       return awaited || offlinePageResponse();
