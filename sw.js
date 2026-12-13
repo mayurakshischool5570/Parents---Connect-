@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mayurakshi-hw-v311';
+const CACHE_NAME = 'mayurakshi-hw-v312';
 const NAV_TIMEOUT_MS = 3500;
 const ASSETS = [
   './',
@@ -18,6 +18,14 @@ function offlinePageResponse() {
     statusText: 'Offline',
     headers: { 'Content-Type': 'text/html; charset=utf-8' }
   });
+}
+
+function getScopePath() {
+  try {
+    return new URL((self.registration && self.registration.scope) || './', self.location.href).pathname;
+  } catch (_) {
+    return '/';
+  }
 }
 
 self.addEventListener('install', (e) => {
@@ -52,21 +60,24 @@ self.addEventListener('fetch', (e) => {
   if (reqUrl.origin !== self.location.origin) return;
   if (reqUrl.searchParams.has('vcheck')) return;
 
-  const isNav = e.request.mode === 'navigate' || reqUrl.pathname.endsWith('/index.html') || reqUrl.pathname.endsWith('/');
+  const scopePath = getScopePath();
+  const isNav = e.request.mode === 'navigate' || reqUrl.pathname === scopePath || reqUrl.pathname === scopePath + 'index.html';
   if (isNav) {
-    e.respondWith((async () => {
-      const netPromise = fetch(e.request)
-        .then((res) => {
-          if (res && res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy)).catch(() => {});
-            return res;
-          }
-          if (res && res.status >= 500) return null;
+    const netPromise = fetch(e.request)
+      .then((res) => {
+        if (res && res.ok && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy)).catch(() => {});
           return res;
-        })
-        .catch(() => null);
+        }
+        if (res && res.status >= 500) return null;
+        return res;
+      })
+      .catch(() => null);
 
+    if (typeof e.waitUntil === 'function') e.waitUntil(netPromise);
+
+    e.respondWith((async () => {
       const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), NAV_TIMEOUT_MS));
       const first = await Promise.race([netPromise, timeoutPromise]);
 
@@ -80,18 +91,20 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
+  const netRefresh = fetch(e.request)
+    .then((res) => {
+      if (res && res.ok && res.type === 'basic') {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((c) => c.put(e.request, copy)).catch(() => {});
+      }
+      return res;
+    })
+    .catch(() => null);
+
+  if (typeof e.waitUntil === 'function') e.waitUntil(netRefresh);
+
   e.respondWith(
     caches.match(e.request).then((cached) => {
-      const netRefresh = fetch(e.request)
-        .then((res) => {
-          if (res && res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(e.request, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => null);
-
       if (cached) return cached;
       return netRefresh.then((res) => res || new Response('', { status: 503, statusText: 'Offline' }));
     })
