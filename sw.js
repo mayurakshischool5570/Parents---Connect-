@@ -1,7 +1,7 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v333';
+const CACHE_NAME = 'mayurakshi-hw-v332';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
-const NAV_TIMEOUT_MS = 10000;
+const NAV_TIMEOUT_MS = 3500;
 
 const ASSETS = [
   './',
@@ -76,20 +76,7 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('message', (e) => {
-  if (!e.data) return;
-  if (e.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  } else if (e.data.type === 'CLEAR_APP_CACHE') {
-    e.waitUntil(
-      caches.keys().then((keys) =>
-        Promise.all(
-          keys
-            .filter((k) => k.startsWith(CACHE_PREFIX) && k !== LIB_CACHE)
-            .map((k) => caches.delete(k))
-        )
-      )
-    );
-  }
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (e) => {
@@ -120,8 +107,7 @@ self.addEventListener('fetch', (e) => {
             .then((res) => {
               if (res && res.ok && (res.type === 'cors' || res.type === 'basic')) {
                 const copy = res.clone();
-                const putP = cache.put(e.request, copy).catch(() => {});
-                if (typeof e.waitUntil === 'function') e.waitUntil(putP);
+                cache.put(e.request, copy).catch(() => {});
               }
               return res;
             })
@@ -137,27 +123,7 @@ self.addEventListener('fetch', (e) => {
   const scopePath = getScopePath();
   const isShellPath = reqUrl.pathname === scopePath || reqUrl.pathname === scopePath + 'index.html';
   const isNav = e.request.mode === 'navigate' || isShellPath;
-
   if (isNav) {
-    // Explicit ?refresh= bypass: Network-First so "Update Now" always loads fresh HTML
-    if (reqUrl.searchParams.has('refresh')) {
-      e.respondWith((async () => {
-        try {
-          const freshRes = await fetch(new Request('./index.html', { cache: 'reload' }));
-          if (freshRes && freshRes.ok && freshRes.type === 'basic') {
-            const copy = freshRes.clone();
-            const putP = caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy)).catch(() => {});
-            if (typeof e.waitUntil === 'function') e.waitUntil(putP);
-            return freshRes;
-          }
-        } catch (_) {}
-        const cache = await caches.open(CACHE_NAME);
-        const cached = (await cache.match('./index.html')) || (await caches.match('./index.html'));
-        return cached || offlinePageResponse();
-      })());
-      return;
-    }
-
     const netPromise = fetch(e.request)
       .then((res) => {
         if (res && res.ok && res.type === 'basic') {
@@ -175,8 +141,7 @@ self.addEventListener('fetch', (e) => {
     if (typeof e.waitUntil === 'function') e.waitUntil(netPromise);
 
     e.respondWith((async () => {
-      const cache = await caches.open(CACHE_NAME);
-      const cached = (await cache.match('./index.html')) || (await caches.match('./index.html'));
+      const cached = await caches.match('./index.html');
       if (cached) return cached;
 
       const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), NAV_TIMEOUT_MS));
@@ -200,11 +165,9 @@ self.addEventListener('fetch', (e) => {
   if (typeof e.waitUntil === 'function') e.waitUntil(netRefresh);
 
   e.respondWith(
-    caches.open(CACHE_NAME).then((cache) =>
-      cache.match(e.request).then((cached) => {
-        if (cached) return cached;
-        return netRefresh.then((res) => res || caches.match(e.request).then((fb) => fb || new Response('', { status: 503, statusText: 'Offline' })));
-      })
-    )
+    caches.match(e.request).then((cached) => {
+      if (cached) return cached;
+      return netRefresh.then((res) => res || new Response('', { status: 503, statusText: 'Offline' }));
+    })
   );
 });
