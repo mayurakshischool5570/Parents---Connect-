@@ -1,7 +1,7 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v332';
+const CACHE_NAME = 'mayurakshi-hw-v333';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
-const NAV_TIMEOUT_MS = 3500;
+const NAV_TIMEOUT_MS = 10000;
 
 const ASSETS = [
   './',
