@@ -1,6 +1,7 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v332';
+const CACHE_NAME = 'mayurakshi-hw-v333';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
+const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
 
 const ASSETS = [
@@ -39,12 +40,33 @@ function offlinePageResponse() {
   });
 }
 
+function cleanResponse(res) {
+  if (!res || !res.redirected) return res;
+  const headers = new Headers(res.headers);
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers
+  });
+}
+
 function getScopePath() {
   try {
     return new URL((self.registration && self.registration.scope) || './', self.location.href).pathname;
   } catch (_) {
     return '/';
   }
+}
+
+async function trimCache(cacheName, maxEntries) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length > maxEntries) {
+      const excess = keys.slice(0, keys.length - maxEntries);
+      await Promise.all(excess.map((k) => cache.delete(k)));
+    }
+  } catch (_) {}
 }
 
 self.addEventListener('install', (e) => {
@@ -54,7 +76,7 @@ self.addEventListener('install', (e) => {
         Promise.allSettled(
           ASSETS.map((url) =>
             fetch(new Request(url, { cache: 'reload' }))
-              .then((res) => (res && res.ok && res.type === 'basic' ? cache.put(url, res) : null))
+              .then((res) => (res && res.ok && res.type === 'basic' ? cache.put(url, cleanResponse(res)) : null))
               .catch(() => {})
           )
         )
@@ -81,20 +103,26 @@ self.addEventListener('message', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys()
-      .then((keys) =>
+    Promise.all([
+      caches.keys().then((keys) =>
         Promise.all(
           keys
             .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME && k !== LIB_CACHE)
             .map((k) => caches.delete(k))
         )
-      )
-      .then(() => self.clients.claim())
+      ),
+      (self.registration && self.registration.navigationPreload
+        ? self.registration.navigationPreload.enable().catch(() => {})
+        : Promise.resolve()),
+      trimCache(LIB_CACHE, LIB_CACHE_MAX)
+    ]).then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  if (e.request.headers && e.request.headers.has('range')) return;
+
   const reqUrl = new URL(e.request.url);
 
   if (reqUrl.origin !== self.location.origin) {
@@ -107,7 +135,7 @@ self.addEventListener('fetch', (e) => {
             .then((res) => {
               if (res && res.ok && (res.type === 'cors' || res.type === 'basic')) {
                 const copy = res.clone();
-                cache.put(e.request, copy).catch(() => {});
+                cache.put(e.request, copy).then(() => trimCache(LIB_CACHE, LIB_CACHE_MAX)).catch(() => {});
               }
               return res;
             })
@@ -118,20 +146,24 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  if (reqUrl.searchParams.has('vcheck')) return;
+  if (reqUrl.searchParams.has('vcheck') || reqUrl.searchParams.has('refresh')) return;
 
   const scopePath = getScopePath();
   const isShellPath = reqUrl.pathname === scopePath || reqUrl.pathname === scopePath + 'index.html';
   const isNav = e.request.mode === 'navigate' || isShellPath;
+
   if (isNav) {
-    const netPromise = fetch(e.request)
+    const netPromise = Promise.resolve(e.preloadResponse)
+      .catch(() => null)
+      .then((preloaded) => preloaded || fetch(e.request))
       .then((res) => {
         if (res && res.ok && res.type === 'basic') {
+          const safeRes = cleanResponse(res);
           if (isShellPath) {
-            const copy = res.clone();
+            const copy = safeRes.clone();
             caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy)).catch(() => {});
           }
-          return res;
+          return safeRes;
         }
         if (res && res.status >= 500) return null;
         return res;
@@ -141,8 +173,10 @@ self.addEventListener('fetch', (e) => {
     if (typeof e.waitUntil === 'function') e.waitUntil(netPromise);
 
     e.respondWith((async () => {
-      const cached = await caches.match('./index.html');
-      if (cached) return cached;
+      if (isShellPath) {
+        const cached = await caches.match('./index.html');
+        if (cached) return cleanResponse(cached);
+      }
 
       const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), NAV_TIMEOUT_MS));
       const first = await Promise.race([netPromise, timeoutPromise]);
@@ -155,8 +189,10 @@ self.addEventListener('fetch', (e) => {
   const netRefresh = fetch(e.request)
     .then((res) => {
       if (res && res.ok && res.type === 'basic') {
-        const copy = res.clone();
+        const safeRes = cleanResponse(res);
+        const copy = safeRes.clone();
         caches.open(CACHE_NAME).then((c) => c.put(e.request, copy)).catch(() => {});
+        return safeRes;
       }
       return res;
     })
@@ -166,7 +202,7 @@ self.addEventListener('fetch', (e) => {
 
   e.respondWith(
     caches.match(e.request).then((cached) => {
-      if (cached) return cached;
+      if (cached) return cleanResponse(cached);
       return netRefresh.then((res) => res || new Response('', { status: 503, statusText: 'Offline' }));
     })
   );
