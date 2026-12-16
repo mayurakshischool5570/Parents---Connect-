@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v381';
+const CACHE_NAME = 'mayurakshi-hw-v383';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
@@ -174,7 +174,8 @@ self.addEventListener('fetch', (e) => {
 
     e.respondWith((async () => {
       if (isShellPath) {
-        const cached = await caches.match('./index.html');
+        const activeCache = await caches.open(CACHE_NAME);
+        const cached = (await activeCache.match('./index.html')) || (await caches.match('./index.html'));
         if (cached) return cleanResponse(cached);
       }
 
