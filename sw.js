@@ -1,11 +1,10 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v383';
+const CACHE_NAME = 'mayurakshi-hw-v384';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
 
 const ASSETS = [
-  './',
   './index.html',
   './tailwind.min.css',
   './manifest.json',
