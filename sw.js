@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v391';
+const CACHE_NAME = 'mayurakshi-hw-v397';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
@@ -20,7 +20,8 @@ const LIB_ASSETS = [
   'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
   'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+  'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'
 ];
 
 const LIB_HOSTS = new Set([
@@ -28,7 +29,8 @@ const LIB_HOSTS = new Set([
   'cdn.jsdelivr.net',
   'cdnjs.cloudflare.com',
   'fonts.googleapis.com',
-  'fonts.gstatic.com'
+  'fonts.gstatic.com',
+  'tessdata.projectnaptha.com'
 ]);
 
 const OFFLINE_HTML = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><style>body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f8fafc;color:#0f172a;text-align:center;padding:24px}.card{max-width:340px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 4px 16px rgba(15,23,42,.06)}h1{font-size:20px;margin:0 0 8px}p{font-size:14px;color:#475569;margin:0 0 16px}button{background:#0f294a;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer}</style></head><body><div class="card"><h1>📴 Offline</h1><p>Internet connection nahi hai. Connection aate hi retry karein.</p><button onclick="location.reload()">Retry</button></div></body></html>';
