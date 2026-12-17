@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v399';
+const CACHE_NAME = 'mayurakshi-hw-v3100';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
@@ -34,6 +34,8 @@ const LIB_HOSTS = new Set([
   'fonts.gstatic.com',
   'tessdata.projectnaptha.com'
 ]);
+
+const SWR_LIB_HOSTS = new Set(['fonts.googleapis.com']);
 
 const OFFLINE_HTML = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><style>body{font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f8fafc;color:#0f172a;text-align:center;padding:24px}.card{max-width:340px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 4px 16px rgba(15,23,42,.06)}h1{font-size:20px;margin:0 0 8px}p{font-size:14px;color:#475569;margin:0 0 16px}button{background:#0f294a;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer}</style></head><body><div class="card"><h1>📴 Offline</h1><p>Internet connection nahi hai. Connection aate hi retry karein.</p><button onclick="location.reload()">Retry</button></div></body></html>';
 
@@ -133,11 +135,12 @@ self.addEventListener('fetch', (e) => {
 
   if (reqUrl.origin !== self.location.origin) {
     if (!LIB_HOSTS.has(reqUrl.hostname)) return;
+    const isSwr = SWR_LIB_HOSTS.has(reqUrl.hostname);
+
     e.respondWith(
       caches.open(LIB_CACHE).then((cache) =>
         cache.match(e.request).then((cached) => {
-          if (cached) return cached;
-          return fetch(e.request)
+          const netFetch = fetch(e.request)
             .then((res) => {
               if (res && res.ok && (res.type === 'cors' || res.type === 'basic')) {
                 const copy = res.clone();
@@ -145,7 +148,13 @@ self.addEventListener('fetch', (e) => {
               }
               return res;
             })
-            .catch(() => new Response('', { status: 503, statusText: 'Offline' }));
+            .catch(() => null);
+
+          if (cached) {
+            if (isSwr && typeof e.waitUntil === 'function') e.waitUntil(netFetch);
+            return cached;
+          }
+          return netFetch.then((res) => res || new Response('', { status: 503, statusText: 'Offline' }));
         })
       )
     );
