@@ -1,15 +1,17 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v384';
+const CACHE_NAME = 'mayurakshi-hw-v387';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
 
-const ASSETS = [
+const REQUIRED = [
   './index.html',
   './tailwind.min.css',
   './manifest.json',
   './icon-192.png',
-  './icon-512.png',
+  './icon-512.png'
+];
+const OPTIONAL = [
   './birthday-bg.jpg',
   './school-logo.png'
 ];
@@ -71,15 +73,16 @@ async function trimCache(cacheName, maxEntries) {
 self.addEventListener('install', (e) => {
   e.waitUntil(
     Promise.all([
-      caches.open(CACHE_NAME).then((cache) =>
-        Promise.allSettled(
-          ASSETS.map((url) =>
-            fetch(new Request(url, { cache: 'reload' }))
-              .then((res) => (res && res.ok && res.type === 'basic' ? cache.put(url, cleanResponse(res)) : null))
-              .catch(() => {})
-          )
-        )
-      ),
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const grab = async (url) => {
+          const res = await fetch(new Request(url, { cache: 'reload' }));
+          if (!res.ok || res.type !== 'basic') throw new Error(url + ' -> ' + res.status);
+          await cache.put(url, cleanResponse(res));
+        };
+        await Promise.all(REQUIRED.map(grab));
+        await Promise.allSettled(OPTIONAL.map(grab));
+      })(),
       caches.open(LIB_CACHE).then((cache) =>
         Promise.allSettled(
           LIB_ASSETS.map((url) =>
@@ -145,7 +148,27 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  if (reqUrl.searchParams.has('vcheck') || reqUrl.searchParams.has('refresh')) return;
+  if (reqUrl.searchParams.has('vcheck') || reqUrl.searchParams.has('refresh')) {
+    const sp = getScopePath();
+    if (reqUrl.searchParams.has('refresh') && (reqUrl.pathname === sp || reqUrl.pathname === sp + 'index.html')) {
+      e.respondWith(
+        fetch(reqUrl.href, { cache: 'no-store' }).then((res) => {
+          if (res && res.ok && res.type === 'basic') {
+            const safe = cleanResponse(res);
+            const copy = safe.clone();
+            caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy)).catch(() => {});
+            return safe;
+          }
+          return res;
+        }).catch(() =>
+          caches.open(CACHE_NAME)
+            .then((c) => c.match('./index.html'))
+            .then((r) => r || offlinePageResponse())
+        )
+      );
+    }
+    return;
+  }
 
   const scopePath = getScopePath();
   const isShellPath = reqUrl.pathname === scopePath || reqUrl.pathname === scopePath + 'index.html';
@@ -174,7 +197,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith((async () => {
       if (isShellPath) {
         const activeCache = await caches.open(CACHE_NAME);
-        const cached = (await activeCache.match('./index.html')) || (await caches.match('./index.html'));
+        const cached = await activeCache.match('./index.html');
         if (cached) return cleanResponse(cached);
       }
 
@@ -201,7 +224,7 @@ self.addEventListener('fetch', (e) => {
   if (typeof e.waitUntil === 'function') e.waitUntil(netRefresh);
 
   e.respondWith(
-    caches.match(e.request).then((cached) => {
+    caches.open(CACHE_NAME).then((c) => c.match(e.request)).then((cached) => {
       if (cached) return cleanResponse(cached);
       return netRefresh.then((res) => res || new Response('', { status: 503, statusText: 'Offline' }));
     })
