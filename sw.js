@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v397';
+const CACHE_NAME = 'mayurakshi-hw-v399';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
@@ -13,7 +13,9 @@ const REQUIRED = [
 ];
 const OPTIONAL = [
   './birthday-bg.jpg',
-  './school-logo.png'
+  './school-logo.png',
+  './icon-maskable-192.png',
+  './icon-maskable-512.png'
 ];
 
 const LIB_ASSETS = [
