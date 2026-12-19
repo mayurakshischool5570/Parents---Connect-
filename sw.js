@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v3128';
+const CACHE_NAME = 'mayurakshi-hw-v3129';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
@@ -140,21 +140,22 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       caches.open(LIB_CACHE).then((cache) =>
         cache.match(e.request).then((cached) => {
-          const netFetch = fetch(e.request)
-            .then((res) => {
-              if (res && res.ok && (res.type === 'cors' || res.type === 'basic')) {
-                const copy = res.clone();
-                cache.put(e.request, copy).then(() => trimCache(LIB_CACHE, LIB_CACHE_MAX)).catch(() => {});
-              }
-              return res;
-            })
-            .catch(() => null);
+          const doNetFetch = () =>
+            fetch(e.request)
+              .then((res) => {
+                if (res && res.ok && (res.type === 'cors' || res.type === 'basic')) {
+                  const copy = res.clone();
+                  cache.put(e.request, copy).then(() => trimCache(LIB_CACHE, LIB_CACHE_MAX)).catch(() => {});
+                }
+                return res;
+              })
+              .catch(() => null);
 
           if (cached) {
-            if (isSwr && typeof e.waitUntil === 'function') e.waitUntil(netFetch);
+            if (isSwr && typeof e.waitUntil === 'function') e.waitUntil(doNetFetch());
             return cached;
           }
-          return netFetch.then((res) => res || new Response('', { status: 503, statusText: 'Offline' }));
+          return doNetFetch().then((res) => res || new Response('', { status: 503, statusText: 'Offline' }));
         })
       )
     );
