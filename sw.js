@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v3164';
+const CACHE_NAME = 'mayurakshi-hw-v3165';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
@@ -67,12 +67,26 @@ function getScopePath() {
 
 const PROTECTED_LIB_URLS = new Set(LIB_ASSETS);
 
+function getProtectedShellUrls() {
+  const base = (self.registration && self.registration.scope) || self.location.href;
+  const out = new Set();
+  [...REQUIRED, ...OPTIONAL].forEach((u) => {
+    try { out.add(new URL(u, base).href); } catch (_) {}
+  });
+  return out;
+}
+
 async function trimCache(cacheName, maxEntries) {
   try {
     const cache = await caches.open(cacheName);
     const keys = await cache.keys();
     if (keys.length <= maxEntries) return;
-    const evictable = keys.filter((k) => !(cacheName === LIB_CACHE && PROTECTED_LIB_URLS.has(k.url)));
+    const protectedShell = cacheName === CACHE_NAME ? getProtectedShellUrls() : null;
+    const evictable = keys.filter((k) => {
+      if (cacheName === LIB_CACHE && PROTECTED_LIB_URLS.has(k.url)) return false;
+      if (protectedShell && protectedShell.has(k.url)) return false;
+      return true;
+    });
     const excess = evictable.slice(0, Math.max(0, keys.length - maxEntries));
     await Promise.all(excess.map((k) => cache.delete(k)));
   } catch (_) {}
