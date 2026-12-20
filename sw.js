@@ -1,17 +1,17 @@
 const CACHE_PREFIX = 'mayurakshi-hw-';
-const CACHE_NAME = 'mayurakshi-hw-v3161';
+const CACHE_NAME = 'mayurakshi-hw-v3162';
 const LIB_CACHE = 'mayurakshi-hw-libs-v1';
 const LIB_CACHE_MAX = 160;
 const NAV_TIMEOUT_MS = 3500;
 
 const REQUIRED = [
   './index.html',
-  './tailwind.min.css',
-  './manifest.json',
-  './icon-192.png',
-  './icon-512.png'
+  './tailwind.min.css'
 ];
 const OPTIONAL = [
+  './manifest.json',
+  './icon-192.png',
+  './icon-512.png',
   './birthday-bg.jpg',
   './school-logo.png',
   './icon-maskable-192.png',
@@ -65,14 +65,16 @@ function getScopePath() {
   }
 }
 
+const PROTECTED_LIB_URLS = new Set(LIB_ASSETS);
+
 async function trimCache(cacheName, maxEntries) {
   try {
     const cache = await caches.open(cacheName);
     const keys = await cache.keys();
-    if (keys.length > maxEntries) {
-      const excess = keys.slice(0, keys.length - maxEntries);
-      await Promise.all(excess.map((k) => cache.delete(k)));
-    }
+    if (keys.length <= maxEntries) return;
+    const evictable = keys.filter((k) => !(cacheName === LIB_CACHE && PROTECTED_LIB_URLS.has(k.url)));
+    const excess = evictable.slice(0, Math.max(0, keys.length - maxEntries));
+    await Promise.all(excess.map((k) => cache.delete(k)));
   } catch (_) {}
 }
 
@@ -228,7 +230,7 @@ self.addEventListener('fetch', (e) => {
       if (res && res.ok && res.type === 'basic') {
         const safeRes = cleanResponse(res);
         const copy = safeRes.clone();
-        caches.open(CACHE_NAME).then((c) => c.put(e.request, copy)).catch(() => {});
+        caches.open(CACHE_NAME).then((c) => c.put(e.request, copy).then(() => trimCache(CACHE_NAME, 80))).catch(() => {});
         return safeRes;
       }
       return res;
@@ -238,7 +240,7 @@ self.addEventListener('fetch', (e) => {
   if (typeof e.waitUntil === 'function') e.waitUntil(netRefresh);
 
   e.respondWith(
-    caches.open(CACHE_NAME).then((c) => c.match(e.request)).then((cached) => {
+    caches.open(CACHE_NAME).then((c) => c.match(e.request).then((m) => m || c.match(e.request, { ignoreSearch: true }))).then((cached) => {
       if (cached) return cleanResponse(cached);
       return netRefresh.then((res) => res || new Response('', { status: 503, statusText: 'Offline' }));
     })
